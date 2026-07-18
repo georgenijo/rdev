@@ -26,25 +26,35 @@ fn is_tap_disabled_event(event_type: CGEventType) -> bool {
     )
 }
 
+fn recover_event_tap(context: &EventTapContext, event_type: CGEventType) -> bool {
+    if !is_tap_disabled_event(event_type) {
+        return false;
+    }
+    if let Some(tap) = context.tap.as_deref() {
+        CGEvent::tap_enable(tap, true);
+        eprintln!("rdev: macOS event tap was disabled ({event_type:?}); re-enabled");
+    }
+    true
+}
+
 #[cfg(all(debug_assertions, feature = "macos_test_force_tap_timeout"))]
-fn maybe_force_tap_timeout() {
+fn maybe_force_tap_timeout(context: &EventTapContext) {
     static FORCE_TIMEOUT_ONCE: Once = Once::new();
     FORCE_TIMEOUT_ONCE.call_once(|| {
-        let Ok(delay_ms) = std::env::var("RDEV_TEST_FORCE_TAP_TIMEOUT_MS") else {
+        if std::env::var_os("RDEV_TEST_FORCE_TAP_TIMEOUT").is_none() {
             return;
-        };
-        let Ok(delay_ms) = delay_ms.parse::<u64>() else {
-            return;
-        };
-        if delay_ms > 0 {
-            eprintln!("rdev: forcing macOS event tap callback delay of {delay_ms} ms");
-            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
         }
+        let Some(tap) = context.tap.as_deref() else {
+            return;
+        };
+        eprintln!("rdev: forcing macOS event tap timeout recovery probe");
+        CGEvent::tap_enable(tap, false);
+        recover_event_tap(context, CGEventType::TapDisabledByTimeout);
     });
 }
 
 #[cfg(not(all(debug_assertions, feature = "macos_test_force_tap_timeout")))]
-fn maybe_force_tap_timeout() {}
+fn maybe_force_tap_timeout(_context: &EventTapContext) {}
 
 #[cfg(feature = "macos_keyboard_only")]
 const LISTEN_EVENT_MASK: u64 = (1 << CGEventType::KeyDown.0)
@@ -64,15 +74,11 @@ unsafe extern "C-unwind" fn raw_callback(
     user_info: *mut c_void,
 ) -> *mut CGEvent {
     let context = unsafe { &mut *user_info.cast::<EventTapContext>() };
-    if is_tap_disabled_event(event_type) {
-        if let Some(tap) = context.tap.as_deref() {
-            CGEvent::tap_enable(tap, true);
-            eprintln!("rdev: macOS event tap was disabled ({event_type:?}); re-enabled");
-        }
+    if recover_event_tap(context, event_type) {
         return cg_event.as_ptr();
     }
 
-    maybe_force_tap_timeout();
+    maybe_force_tap_timeout(context);
     let opt = KEYBOARD_STATE.lock();
     if let Ok(mut keyboard) = opt {
         unsafe {
