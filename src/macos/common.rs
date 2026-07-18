@@ -1,6 +1,6 @@
 #![allow(clippy::upper_case_acronyms)]
 use crate::macos::keyboard::Keyboard;
-use crate::rdev::{Button, Event, EventType};
+use crate::rdev::{Button, Event, EventType, Key};
 use core::ptr::NonNull;
 use lazy_static::lazy_static;
 use objc2_core_graphics::{CGEvent, CGEventField, CGEventFlags, CGEventType};
@@ -63,6 +63,26 @@ fn modifier_event_type(code: u16, flags: CGEventFlags) -> Option<EventType> {
     } else {
         Some(EventType::KeyRelease(key))
     }
+}
+
+fn should_create_event_name(key: &Key) -> bool {
+    #[cfg(feature = "macos_no_modifier_event_name")]
+    if matches!(
+        key,
+        Key::ShiftLeft
+            | Key::ShiftRight
+            | Key::ControlLeft
+            | Key::ControlRight
+            | Key::Alt
+            | Key::AltGr
+            | Key::MetaLeft
+            | Key::MetaRight
+            | Key::CapsLock
+            | Key::Function
+    ) {
+        return false;
+    }
+    true
 }
 
 pub fn set_is_main_thread(b: bool) {
@@ -179,8 +199,8 @@ pub unsafe fn convert(
             }
         };
         if let Some(event_type) = option_type {
-            let name = match event_type {
-                EventType::KeyPress(_) => {
+            let name = match &event_type {
+                EventType::KeyPress(key) if should_create_event_name(key) => {
                     let code = CGEvent::integer_value_field(
                         Some(cg_event.as_ref()),
                         CGEventField::KeyboardEventKeycode,
@@ -204,7 +224,7 @@ pub unsafe fn convert(
 mod tests {
     use super::{
         NX_DEVICELSHIFTKEYMASK, NX_DEVICERSHIFTKEYMASK, SHIFT_LEFT, SHIFT_RIGHT,
-        modifier_event_type,
+        modifier_event_type, should_create_event_name,
     };
     use crate::{EventType, Key};
     use objc2_core_graphics::CGEventFlags;
@@ -235,5 +255,13 @@ mod tests {
     #[test]
     fn ignores_flags_changed_for_unknown_keycode() {
         assert!(modifier_event_type(0, CGEventFlags::empty()).is_none());
+    }
+
+    #[test]
+    #[cfg(feature = "macos_no_modifier_event_name")]
+    fn modifier_event_name_feature_preserves_non_modifier_names() {
+        assert!(!should_create_event_name(&Key::ShiftLeft));
+        assert!(!should_create_event_name(&Key::ControlRight));
+        assert!(should_create_event_name(&Key::KeyA));
     }
 }

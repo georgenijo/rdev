@@ -25,6 +25,8 @@ unstable_grab = ["evdev-rs", "epoll", "inotify", "dep:serde_json", "serialize"]
 wayland = ["input", "input-linux", "xkbcommon"]
 x11 = ["dep:x11"]
 macos_keyboard_only = []
+macos_no_modifier_event_name = []
+macos_test_force_tap_timeout = []
 
 [target.'cfg(target_os = "macos")'.dependencies]
 # cocoa = "0.26"

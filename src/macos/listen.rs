@@ -11,6 +11,8 @@ use objc2_core_graphics::{
 };
 use objc2_foundation::NSAutoreleasePool;
 use std::ffi::c_void;
+#[cfg(all(debug_assertions, feature = "macos_test_force_tap_timeout"))]
+use std::sync::Once;
 
 struct EventTapContext {
     callback: Box<dyn FnMut(Event)>,
@@ -23,6 +25,26 @@ fn is_tap_disabled_event(event_type: CGEventType) -> bool {
         CGEventType::TapDisabledByTimeout | CGEventType::TapDisabledByUserInput
     )
 }
+
+#[cfg(all(debug_assertions, feature = "macos_test_force_tap_timeout"))]
+fn maybe_force_tap_timeout() {
+    static FORCE_TIMEOUT_ONCE: Once = Once::new();
+    FORCE_TIMEOUT_ONCE.call_once(|| {
+        let Ok(delay_ms) = std::env::var("RDEV_TEST_FORCE_TAP_TIMEOUT_MS") else {
+            return;
+        };
+        let Ok(delay_ms) = delay_ms.parse::<u64>() else {
+            return;
+        };
+        if delay_ms > 0 {
+            eprintln!("rdev: forcing macOS event tap callback delay of {delay_ms} ms");
+            std::thread::sleep(std::time::Duration::from_millis(delay_ms));
+        }
+    });
+}
+
+#[cfg(not(all(debug_assertions, feature = "macos_test_force_tap_timeout")))]
+fn maybe_force_tap_timeout() {}
 
 #[cfg(feature = "macos_keyboard_only")]
 const LISTEN_EVENT_MASK: u64 = (1 << CGEventType::KeyDown.0)
@@ -50,6 +72,7 @@ unsafe extern "C-unwind" fn raw_callback(
         return cg_event.as_ptr();
     }
 
+    maybe_force_tap_timeout();
     let opt = KEYBOARD_STATE.lock();
     if let Ok(mut keyboard) = opt {
         unsafe {
